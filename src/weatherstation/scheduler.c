@@ -10,8 +10,20 @@
 // ninguna debe bloquearse indefinidamente.
 // ======================================================
 
-static volatile uint32_t tick_count = 0;
 static volatile uint8_t tick_pending = 0;
+
+// Seccion .noinit: la RAM no se borra en un reset por watchdog, asi que
+// main() puede leer aqui la tarea que se estaba ejecutando al colgarse.
+// El contador de ticks tambien sobrevive para poder calcular cuanto tiempo
+// llevaba bloqueada (main() lo pone a cero en los arranques normales).
+volatile uint8_t sched_current_task __attribute__((section(".noinit")));
+volatile uint32_t sched_task_start __attribute__((section(".noinit")));
+volatile uint32_t tick_count __attribute__((section(".noinit")));
+
+void sched_tick_reset(void)
+{
+    tick_count = 0;
+}
 
 void sched_tick(void)
 {
@@ -73,7 +85,10 @@ void sched_manage_tasks(const sched_task_t *task_list, uint32_t *next_run, uint8
             uint16_t interval = pgm_read_word(&task_list[i].interval);
             void (*fn)(void) = (void (*)(void))pgm_read_word(&task_list[i].fn);
             next_run[i] = now + interval;
+            sched_current_task = i;
+            sched_task_start = now;
             fn();
+            sched_current_task = SCHED_NO_TASK;
             now = sched_get_tick();
         }
     }

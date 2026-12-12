@@ -210,6 +210,12 @@ int main(void)
     MCUSR = 0;
     wdt_disable();
 
+    // El contador de ticks vive en .noinit para sobrevivir a un reset por
+    // watchdog; en cualquier otro arranque la RAM no es fiable y se parte
+    // de cero (si no, el reloj de la pantalla saltaria a un valor aleatorio).
+    if(!(reset_flags & (1 << WDRF)))
+        sched_tick_reset();
+
     io_init();
     uart_init();
     timer1_init();
@@ -253,7 +259,26 @@ int main(void)
     uart_tx_string_P(PSTR("*** ATMEGA328P WEATHER 1.0\r\n"));
 
     if(reset_flags & (1 << WDRF))
+    {
+        // Informe del cuelgue: la tarea en la que estaba el bucle principal
+        // y cuanto tiempo llevaba atascada antes de que saltara el watchdog.
         uart_tx_string_P(PSTR("RESET=WATCHDOG\r\n"));
+
+        if(sched_current_task == SCHED_NO_TASK)
+        {
+            // No se estaba ejecutando ninguna tarea: o el bucle principal
+            // se colgo fuera del scheduler o las interrupciones lo ahogaban.
+            uart_tx_string_P(PSTR("LAST_TASK=NONE\r\n"));
+        }
+        else
+        {
+            uart_tx_string_P(PSTR("LAST_TASK="));
+            uart_tx_string_P(task_name_P(sched_current_task));
+            uart_tx_string_P(PSTR(" STALL_MS="));
+            uart_tx_uint32((uint32_t)(sched_get_tick() - sched_task_start));
+            uart_tx_string_P(PSTR("\r\n"));
+        }
+    }
 
     if(mcp_present)
     {

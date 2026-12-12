@@ -4,8 +4,8 @@
 #include <avr/pgmspace.h>
 #include <avr/wdt.h>
 
-// Debe coincidir con EEPROM_REC_SIZE (registro v2 de 24 B en la 24LC64).
-#define DATALOGGER_RECORD_SIZE 24
+// Tamano serializado tomado del backend para que no puedan divergir.
+#define DATALOGGER_RECORD_SIZE EEPROM_REC_SIZE
 
 static int16_t scale_temp(float temp_c)
 {
@@ -15,36 +15,53 @@ static int16_t scale_temp(float temp_c)
     return (int16_t)(temp_c * 10.0f - 0.5f);
 }
 
-static void datalogger_record_set(datalogger_record_t *record,
-                                  uint32_t uptime_s,
-                                  float wind_kmh,
-                                  float temp_c,
-                                  float hum_rh,
-                                  float press_hpa,
-                                  uint32_t rain_tips)
+static uint16_t scale_wind(float wind_kmh)
 {
-    record->uptime_s = uptime_s;
     if(wind_kmh < 0.0f)
-        record->wind_x10 = 0;
-    else
-        record->wind_x10 = (uint16_t)(wind_kmh * 10.0f + 0.5f);
+        return 0;
 
-    record->temp_x10 = scale_temp(temp_c);
+    return (uint16_t)(wind_kmh * 10.0f + 0.5f);
+}
+
+static uint16_t scale_hum(float hum_rh)
+{
     if(hum_rh < 0.0f)
-        record->hum_x10 = 0;
-    else if(hum_rh > 100.0f)
-        record->hum_x10 = 1000;
-    else
-        record->hum_x10 = (uint16_t)(hum_rh * 10.0f + 0.5f);
+        return 0;
+    if(hum_rh > 100.0f)
+        return 1000;
 
+    return (uint16_t)(hum_rh * 10.0f + 0.5f);
+}
+
+static uint16_t scale_press(float press_hpa)
+{
     if(press_hpa < 800.0f)
-        record->press_x10 = 8000;
-    else if(press_hpa > 1200.0f)
-        record->press_x10 = 12000;
-    else
-        record->press_x10 = (uint16_t)(press_hpa * 10.0f + 0.5f);
+        return 8000;
+    if(press_hpa > 1200.0f)
+        return 12000;
 
-    record->rain_tips = rain_tips;
+    return (uint16_t)(press_hpa * 10.0f + 0.5f);
+}
+
+void datalogger_record_set(datalogger_record_t *record, uint8_t node_id,
+                           uint8_t flags, uint32_t uptime_s,
+                           float wind_kmh, float temp_c, float hum_rh,
+                           float press_hpa, uint32_t rain_tips,
+                           uint16_t battery_mv)
+{
+    record->node_id = node_id;
+    record->flags = flags;
+    record->uptime_s = uptime_s;
+    record->wind_x10 = (flags & DATALOGGER_HAS_WIND) ?
+                       scale_wind(wind_kmh) : 0;
+    record->temp_x10 = (flags & DATALOGGER_HAS_TEMP) ?
+                       scale_temp(temp_c) : 0;
+    record->hum_x10 = (flags & DATALOGGER_HAS_HUM) ?
+                      scale_hum(hum_rh) : 0;
+    record->press_x10 = (flags & DATALOGGER_HAS_PRESS) ?
+                        scale_press(press_hpa) : 0;
+    record->rain_tips = (flags & DATALOGGER_HAS_RAIN) ? rain_tips : 0;
+    record->battery_mv = (flags & DATALOGGER_HAS_BATTERY) ? battery_mv : 0;
 }
 
 static void serialize_record(const datalogger_record_t *record,
@@ -69,6 +86,10 @@ static void serialize_record(const datalogger_record_t *record,
     bytes[13] = (uint8_t)(record->hum_x10 >> 8);
     bytes[14] = (uint8_t)record->press_x10;
     bytes[15] = (uint8_t)(record->press_x10 >> 8);
+    bytes[16] = record->node_id;
+    bytes[17] = record->flags;
+    bytes[18] = (uint8_t)record->battery_mv;
+    bytes[19] = (uint8_t)(record->battery_mv >> 8);
 }
 
 static void deserialize_record(const uint8_t bytes[DATALOGGER_RECORD_SIZE],
@@ -86,6 +107,15 @@ static void deserialize_record(const uint8_t bytes[DATALOGGER_RECORD_SIZE],
                       | ((uint32_t)bytes[11] << 24);
     record->hum_x10 = (uint16_t)(bytes[12] | ((uint16_t)bytes[13] << 8));
     record->press_x10 = (uint16_t)(bytes[14] | ((uint16_t)bytes[15] << 8));
+    record->node_id = bytes[16];
+    record->flags = bytes[17];
+    record->battery_mv = (uint16_t)(bytes[18] | ((uint16_t)bytes[19] << 8));
+
+    // Los registros anteriores a la generalizacion multinodo dejaban
+    // [16..23] a cero: se interpretan como nodo central con todo valido
+    // (sin bateria, que solo miden los nodos remotos).
+    if(record->flags == 0)
+        record->flags = DATALOGGER_HAS_ALL;
 }
 
 void datalogger_init(void)
@@ -93,27 +123,39 @@ void datalogger_init(void)
     eeprom_init();
 }
 
-void datalogger_write(uint32_t uptime_s,
-                      float wind_kmh,
-                      float temp_c,
-                      float hum_rh,
-                      float press_hpa,
-                      uint32_t rain_tips,
-                      datalogger_record_t *compact_record)
+void datalogger_write(const datalogger_record_t *record)
 {
     uint8_t bytes[DATALOGGER_RECORD_SIZE];
-    datalogger_record_t record;
 
-    datalogger_record_set(&record, uptime_s, wind_kmh, temp_c,
-                          hum_rh, press_hpa, rain_tips);
-    serialize_record(&record, bytes);
+    if(record == 0)
+        return;
+
+    serialize_record(record, bytes);
     eeprom_write_record(bytes);
-
-    if(compact_record)
-        *compact_record = record;
 }
 
-void datalogger_dump(void)
+// Campo escalado x10; si el nodo no mide esa magnitud se imprime '-'.
+static void tx_field(int16_t value_x10, uint8_t valid)
+{
+    if(valid)
+        uart_tx_decimal(value_x10);
+    else
+        uart_tx_char('-');
+}
+
+// Bateria en voltios con dos decimales (p. ej. 3.28).
+static void tx_battery_volts(uint16_t mv)
+{
+    uint8_t frac = (uint8_t)((mv % 1000) / 10);
+
+    uart_tx_uint32(mv / 1000);
+    uart_tx_char('.');
+    if(frac < 10)
+        uart_tx_char('0');
+    uart_tx_uint32(frac);
+}
+
+void datalogger_dump(int8_t node_filter)
 {
     uint8_t bytes[DATALOGGER_RECORD_SIZE];
     uint32_t total;
@@ -135,6 +177,13 @@ void datalogger_dump(void)
     uart_tx_uint32(datalogger_count());
     uart_tx_string_P(PSTR("\r\n"));
 
+    if(node_filter >= 0)
+    {
+        uart_tx_string_P(PSTR("LOG_NODE="));
+        uart_tx_uint32((uint32_t)node_filter);
+        uart_tx_string_P(PSTR("\r\n"));
+    }
+
     for(uint32_t i = 0; i < total; i++)
     {
         // El volcado completo puede superar el timeout del watchdog.
@@ -147,18 +196,35 @@ void datalogger_dump(void)
             datalogger_record_t record;
             deserialize_record(bytes, &record);
 
+            if(node_filter >= 0 && record.node_id != (uint8_t)node_filter)
+                continue;
+
             uart_tx_string_P(PSTR("LOG "));
+            uart_tx_uint32(record.node_id);
+            uart_tx_char(' ');
             uart_tx_time(record.uptime_s);
             uart_tx_char(' ');
-            uart_tx_decimal((int16_t)record.wind_x10);
+            tx_field((int16_t)record.wind_x10,
+                     record.flags & DATALOGGER_HAS_WIND);
             uart_tx_char(' ');
-            uart_tx_decimal(record.temp_x10);
+            tx_field(record.temp_x10,
+                     record.flags & DATALOGGER_HAS_TEMP);
             uart_tx_char(' ');
-            uart_tx_uint32(record.rain_tips);
+            if(record.flags & DATALOGGER_HAS_RAIN)
+                uart_tx_uint32(record.rain_tips);
+            else
+                uart_tx_char('-');
             uart_tx_char(' ');
-            uart_tx_decimal((int16_t)record.hum_x10);
+            tx_field((int16_t)record.hum_x10,
+                     record.flags & DATALOGGER_HAS_HUM);
             uart_tx_char(' ');
-            uart_tx_decimal((int16_t)(record.press_x10 / 10));
+            tx_field((int16_t)record.press_x10,
+                     record.flags & DATALOGGER_HAS_PRESS);
+            uart_tx_char(' ');
+            if(record.flags & DATALOGGER_HAS_BATTERY)
+                tx_battery_volts(record.battery_mv);
+            else
+                uart_tx_char('-');
             uart_tx_string_P(PSTR("\r\n"));
         }
     }

@@ -43,8 +43,11 @@ Outputs `firmware.elf` / `firmware.hex` and `firmware_remote.elf` / `firmware_re
 ## Serial protocol / host test
 
 - UART: 9600 8N1 on PD0/PD1 (occupied by the FT232 USB-serial; USB also powers the board, so the hardware UART is not available for RS485/LoRa-UART modules).
-- Commands (CR/LF terminated): `@GET_ANEMO`, `@GET_RAIN`, `@GET_TEMP`, `@RESET_RAIN`, `@DUMP`, `@VIEW`, `@GET_BME`, `@GET_EXT` (nodo 1), `@GET_EXT1`, `@GET_EXT2`, `@FORECAST`, `@MCP_ON <pin>`, `@MCP_OFF <pin>`.
+- Commands (CR/LF terminated): `@GET_ANEMO`, `@GET_RAIN`, `@GET_TEMP`, `@RESET_RAIN`, `@DUMP [nodo]`, `@VIEW`, `@GET_BME`, `@GET_EXT` (nodo 1), `@GET_EXT1`, `@GET_EXT2`, `@FORECAST`, `@MCP_ON <pin>`, `@MCP_OFF <pin>`.
+- `DUMP [nodo]` filtra el volcado por ID de nodo (0 = central, 1.. = remotos); sin argumento vuelca todos. Cada linea es `LOG <nodo> <HH:MM:SS> <viento> <temp> <lluvia> <hum> <presion> <bateria>` y las magnitudes que ese nodo no mide aparecen como `-` (la bateria se imprime en voltios con dos decimales, p. ej. `3.28`).
 - Replies are plain text lines: `ANEMO=<v> km/h`, `RAIN_COUNT=...`, `RAIN_MM=...`, `TEMP=<v> C`, `TEMP_ERR`, `BME_TEMP=...`, `EXT_LINK=OK/NO` (alias for node 1), `EXT1_LINK=OK/NO`, `EXT2_LINK=OK/NO`, `EXT1_BATTERY=... mV`, `EXT2_BATTERY=... mV`, `PRED: ...`, `ERR`.
+- Tras un reinicio por watchdog se emite `RESET=WATCHDOG` y, si el bucle principal estaba dentro de una tarea, `LAST_TASK=<nombre> STALL_MS=<ms>` (`LAST_TASK=NONE` si no era ninguna tarea, p. ej. interrupciones ahogando el bucle). La marca y el contador de ticks viven en `.noinit` para sobrevivir al reset.
+- `TEST WDT` bloquea `task_serial` a proposito para comprobar ese informe: el LED sigue parpadeando y a los ~8 s el watchdog reinicia e imprime `LAST_TASK=serial` con `STALL_MS` de varios miles (incluye el tiempo de reinicio hasta que se imprime).
 - `src/test.py` is a host-side reader against a real board on `/dev/ttyUSB0` (needs `python3-serial`); it polls `@STAT_ANEMO`/`@STAT_RAIN` (legacy names, the firmware answers `@GET_*`).
 - LoRa point-to-point frame v3 (17 B, packed, little-endian): magic `WX`, type 1, version 3, node ID (1/2), `seq`, `temp_x10`, `hum_x10`, `press_hpa`, `battery_mv`, CRC-16/CCITT. v2 is accepted (node ID present, battery is Vcc and shown as unavailable); legacy v1 is accepted as node 1. Each node has a 180 s timeout. Node 2 starts with a 32 s offset to reduce collisions.
 
@@ -54,7 +57,7 @@ Outputs `firmware.elf` / `firmware.hex` and `firmware_remote.elf` / `firmware_re
 - `src/weatherstation/ds18b20.c` / `onewire.c` — 9-bit DS18B20 (~94 ms blocking read); `onewire.c` timing is tuned for 8 MHz and disables interrupts around bit slots. Pin defines in `onewire.h`.
 - `src/weatherstation/bme280.c` / `.h` — BME280 at I2C `0x76`; init reads calibration and sets normal mode. `bme280_sleep()` / `bme280_forced_read()` are used by the remote for low power.
 - `src/weatherstation/prediction.c` / `.h` — 12-sample ring buffer (compact integers), dew point, heat index, forecast text (strings in flash).
-- `src/weatherstation/eeprom.c` / `.h` — 24LC64 at `0x54`; 24 B record v2: uptime, wind×10, temp×10, rain tips, hum×10, press×10, reserved; magic `0x5A16`.
+- `src/weatherstation/eeprom.c` / `.h` — 24LC64 at `0x54`; 24 B record: uptime, wind×10, temp×10, rain tips, hum×10, press×10, node ID, validity flags, battery mV, reserved; magic `0x5A16`.
 - `src/weatherstation/spi.c`, `sx127x.c`, `lora_proto.c` — hardware SPI and minimal SX1276/78 (RFM95W) LoRa driver + CRC protocol.
 - `src/lora_remote/main.c` — remote node: BME280 + SX127x, transmits every ~64 s (watchdog power-down sleep between frames).
 - Remote battery measurement uses PC0/ADC0 and AVCC reference. Use VIN--330 kΩ--PC0--10 kΩ--GND with 100 nF at PC0; this keeps PC0 below AVCC for VIN up to 6 V. Firmware resistor constants must match the wiring; calibrate AVCC if accuracy matters.
