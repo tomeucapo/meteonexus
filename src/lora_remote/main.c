@@ -31,6 +31,16 @@
 
 // Divisor de VIN: 330 kOhm desde VIN a PC0 y 10 kOhm desde PC0 a GND.
 // Con VIN=6 V, PC0 queda en unos 0.18 V (seguro para AVCC=3.3 V).
+// El divisor consume VIN/340k (~12 uA a 4.2 V) de forma continua: poco
+// frente a otros consumos actuales, pero seria el mayor gasto si el resto
+// del nodo baja a decenas de uA. Con VIN_DIVIDER_SWITCHED el extremo a
+// GND del divisor se conecta a un GPIO (PC1) en vez de a GND: solo se
+// activa durante la lectura ADC y el resto del tiempo el pin queda en
+// alta impedancia (sin pull-up), cortando el consumo del divisor.
+#ifndef VIN_DIVIDER_SWITCHED
+#define VIN_DIVIDER_SWITCHED 0
+#endif
+#define VIN_DIVIDER_GATE_BIT PC1
 #define VIN_DIVIDER_TOP_KOHM 330UL
 #define VIN_DIVIDER_BOTTOM_KOHM 10UL
 #define ADC_REFERENCE_MV 3300UL
@@ -162,12 +172,35 @@ static void sleep_period(void)
     power_twi_enable();
 }
 
+// Con el divisor conmutable, el extremo inferior va a un GPIO en vez de a GND.
+static void divider_enable(void)
+{
+#if VIN_DIVIDER_SWITCHED
+    PORTC &= (uint8_t)~(1 << VIN_DIVIDER_GATE_BIT);
+    DDRC |= (uint8_t)(1 << VIN_DIVIDER_GATE_BIT); // GPIO a nivel bajo: divisor activo
+#endif
+}
+
+static void divider_disable(void)
+{
+#if VIN_DIVIDER_SWITCHED
+    DDRC &= (uint8_t)~(1 << VIN_DIVIDER_GATE_BIT);
+    PORTC &= (uint8_t)~(1 << VIN_DIVIDER_GATE_BIT); // alta impedancia, sin pull-up
+#endif
+}
+
 // Mide VIN antes del regulador usando PC0/ADC0 y AVCC como referencia.
 static uint16_t read_battery_mv(void)
 {
     uint16_t adc;
     uint32_t scale_numerator;
     uint32_t scale_denominator;
+    uint16_t mv;
+
+    divider_enable();
+    // Con 100 nF en PC0, la constante del divisor es ~1 ms (9.7 kOhm):
+    // hay que esperar a que PC0 se estabilice antes de convertir.
+    _delay_ms(10);
 
     power_adc_enable();
 
@@ -196,8 +229,11 @@ static uint16_t read_battery_mv(void)
                       (uint32_t)(VIN_DIVIDER_TOP_KOHM + VIN_DIVIDER_BOTTOM_KOHM);
     scale_denominator = 1023UL * VIN_DIVIDER_BOTTOM_KOHM;
 
-    return (uint16_t)(((uint32_t)adc * scale_numerator +
-                       scale_denominator / 2) / scale_denominator);
+    mv = (uint16_t)(((uint32_t)adc * scale_numerator +
+                     scale_denominator / 2) / scale_denominator);
+
+    divider_disable();
+    return mv;
 }
 
 // Lee el DIP switch en PD5..PD7 (activo a nivel bajo hacia GND) y apaga
@@ -242,10 +278,21 @@ int main(void)
     ACSR = (1 << ACD);
     DIDR0 = 0x3F;
     DIDR1 = (1 << AIN1D) | (1 << AIN0D);
-    // Activar pull-up en pines GPIO no usados (PC1..PC3, PD0); PD5..PD7 ya
+    // Activar pull-up en pines GPIO no usados (PC2..PC3, PD0); PD5..PD7 ya
     // quedaron configurados por read_node_id() segun el estado del DIP switch.
-    PORTC |= (1 << PC1) | (1 << PC2) | (1 << PC3);
+    // PC1 solo lleva pull-up si el divisor no es conmutable: en modo
+    // conmutable es el gate del divisor y debe quedar en alta impedancia.
+#if !VIN_DIVIDER_SWITCHED
+    PORTC |= (1 << PC1);
+#endif
+    PORTC |= (1 << PC2) | (1 << PC3);
     PORTD |= (1 << PD0);
+    // DIO0 (PD4) y MISO (PB4) son entradas del RFM95W: en sleep el modulo
+    // no las gobierna y quedan flotantes, con el consumo (shoot-through
+    // del buffer digital) que eso puede causar. Pull-up interno para
+    // dejarlas determinadas; el modulo las sigue forzando al transmitir.
+    PORTD |= (1 << PD4);
+    PORTB |= (1 << PB4);
 #if !LORA_DEBUG_UART
     PORTD |= (1 << PD1);
 #endif
@@ -322,6 +369,13 @@ int main(void)
 
     sei();
 
+    // sx127x_init() deja el radio en RX continua (~11 mA): hay que pasarlo
+    // a sleep antes de cualquier espera larga (desfase inicial incluido).
+    // La init desactiva el pull-up de DIO0 (PD4): se restaura para que la
+    // entrada no flote mientras el modulo duerme.
+    PORTD |= (1 << PD4);
+    sx127x_sleep();
+
     // Desfase inicial para nodos > 1 con el fin de reducir colisiones.
     if(node_id > 1)
     {
@@ -345,6 +399,10 @@ int main(void)
         if(bme280_forced_read_x10(&temp_x10, &hum_x10, &press_hpa) == 0)
         {
             uint16_t battery_mv;
+
+            // El modo forced vuelve solo a sleep tras convertir, pero se
+            // fuerza explicitamente (TWI aun activo) para no fiarse.
+            bme280_sleep();
             uint8_t tx_ok;
 
             battery_mv = read_battery_mv();
@@ -393,6 +451,14 @@ int main(void)
         debug_uart_string_P(PSTR("Loop continues\r\n"));
 #endif
         sx127x_sleep();
+#if LORA_DEBUG_UART
+        // Diagnostico: bits [2:0] de OP_MODE (0x01) tras sleep deben ser 000.
+        // 001 = standby (~1.6 mA), 101 = RX continua (~11 mA). El sleep
+        // puede ser en modo LoRa (bit7=1) o en FSK (bit7=0, respaldo).
+        debug_uart_string_P(PSTR("OP_MODE after sleep=0x"));
+        debug_uart_hex8(sx127x_read_register(0x01));
+        debug_uart_string_P(PSTR("\r\n"));
+#endif
         sleep_period();
     }
 }

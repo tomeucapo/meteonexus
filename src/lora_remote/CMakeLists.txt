@@ -5,6 +5,7 @@ set(MCU atmega328p)
 set(F_CPU 8000000UL)
 set(LORA_NODE_ID 1 CACHE STRING "ID base de este nodo LoRa (1..8, sumado al DIP switch PD5..PD7)")
 option(LORA_DEBUG_UART "Enviar diagnostico por UART en PD1/TXD" OFF)
+option(VIN_DIVIDER_SWITCHED "Divisor de bateria conmutable por GPIO (PC1); requiere recablear el extremo a GND del divisor a PC1" OFF)
 
 if(LORA_NODE_ID LESS 1 OR LORA_NODE_ID GREATER 8)
     message(FATAL_ERROR "LORA_NODE_ID debe estar entre 1 y 8")
@@ -44,6 +45,12 @@ if(LORA_DEBUG_UART)
     add_compile_options(-DLORA_DEBUG_UART=1)
 else()
     add_compile_options(-DLORA_DEBUG_UART=0)
+endif()
+
+if(VIN_DIVIDER_SWITCHED)
+    add_compile_options(-DVIN_DIVIDER_SWITCHED=1)
+else()
+    add_compile_options(-DVIN_DIVIDER_SWITCHED=0)
 endif()
 
 add_link_options(

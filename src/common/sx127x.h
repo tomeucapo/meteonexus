@@ -34,7 +34,11 @@ void sx127x_set_rx(void);
 // Habilita o inhibe las transmisiones RF; no afecta a la recepcion.
 void sx127x_set_rf_enabled(uint8_t enabled);
 
-// Duerme el radio (bajo consumo entre transmisiones del nodo).
+// Duerme el radio (bajo consumo entre transmisiones del nodo). Pasa por
+// standby, verifica OP_MODE y reintenta en FSK-sleep si alguna unidad no
+// duerme en modo LoRa. Despertar (comun base/remoto): sx127x_send() y
+// sx127x_set_rx() restauran LoRa desde standby; sx127x_poll_rx() no
+// despierta el radio, presupone RX activo (uso de la estacion base).
 void sx127x_sleep(void);
 
 // Transmite un paquete (max. SX127X_MAX_PAYLOAD) y deja el radio en standby.
