@@ -18,6 +18,11 @@ Salida (Line Protocol), un punto por sensor:
     weather_bme,station=base,location=indoor temp_c=21.5,...
     weather_remote,station=base,node=1 link_ok=true,temp_c=8.3,...
 
+Con ``output.schema = narrow`` se emite un punto por metrica
+(``weather,field=wind_kmh,station=base value=12.345``), pensado para ver
+todas las series a la vez en Grafana; el esquema ``wide`` por defecto es
+el habitual en InfluxDB y se consulta filtrando por ``_field``.
+
 Modos de uso con Telegraf:
 
   * execd (recomendado): el script queda residente --loop y Telegraf lo
@@ -85,6 +90,11 @@ class Config:
     get_forecast: bool = False
     # Salida: "influx" (Line Protocol) o "json" (NDJSON, depuracion).
     output_format: str = "influx"
+    # Esquema: "wide" (varios campos por punto, el habitual en InfluxDB:
+    # en Grafana/Flux se consulta un _field cada vez) o "narrow" (un punto
+    # por metrica, con tags field=<nombre> y campo value: todas las metricas
+    # aparecen como series en una sola consulta de Grafana).
+    schema: str = "wide"
     # Incluir timestamp en ns (epoch) en cada punto; si es False Telegraf
     # usa la hora de recepcion.
     include_timestamp: bool = True
@@ -118,6 +128,7 @@ _INI_SPEC = {
     },
     "output": {
         "format": ("output_format", str),
+        "schema": ("schema", str),
         "include_timestamp": ("include_timestamp", bool),
         "debug": ("debug", bool),
     },
@@ -208,6 +219,9 @@ def _validate(cfg):
     if cfg.output_format not in ("influx", "json"):
         raise SystemExit("ERROR: output.format debe ser 'influx' o 'json', "
                          "no %r" % cfg.output_format)
+    if cfg.schema not in ("wide", "narrow"):
+        raise SystemExit("ERROR: output.schema debe ser 'wide' o 'narrow', "
+                         "no %r" % cfg.schema)
     if cfg.mode == "loop" and cfg.interval <= 0:
         raise SystemExit("ERROR: polling.interval debe ser > 0 en modo loop")
     if not cfg.measurement_prefix:
@@ -503,10 +517,30 @@ def render_json(points, timestamp_ns=None):
     return lines
 
 
+def narrow_points(points):
+    """Convierte esquema wide a estrecho: un punto por campo, con el nombre
+    del campo en el tag ``field`` y un unico campo ``value``.
+
+    En Grafana todas las metricas se ven entonces como series de una sola
+    consulta (agrupando por ``field``). Los tipos (float/int/bool/string)
+    quedan por serie, asi que no hay conflictos de tipo entre metricas.
+    """
+    out = []
+    for point in points:
+        for name in sorted(point.fields):
+            tags = dict(point.tags)
+            tags["field"] = name
+            out.append(Point(point.measurement, tags,
+                             {"value": point.fields[name]}))
+    return out
+
+
 def emit(points, cfg, out=None):
     out = out if out is not None else sys.stdout
     ts = time.time_ns() if cfg.include_timestamp else None
     render = render_influx if cfg.output_format == "influx" else render_json
+    if cfg.schema == "narrow":
+        points = narrow_points(points)
     for line in render(points, ts):
         print(line, file=out, flush=True)
 
@@ -631,6 +665,9 @@ def build_parser():
                    help="intervalo entre lecturas en modo loop (s)")
     p.add_argument("--format", choices=("influx", "json"),
                    help="formato de salida (defecto: influx)")
+    p.add_argument("--schema", choices=("wide", "narrow"),
+                   help="wide: varios campos por punto (defecto); "
+                        "narrow: un punto por metrica (todas visibles en Grafana)")
     p.add_argument("--remote-nodes",
                    help="nodos remotos a consultar, p. ej. '1' o '1,2'")
     p.add_argument("--no-timestamp", action="store_true",
@@ -649,6 +686,7 @@ def main(argv=None):
         "mode": "once" if args.once else ("loop" if args.loop else None),
         "interval": args.interval,
         "output_format": args.format,
+        "schema": args.schema,
         "remote_nodes": args.remote_nodes,
         "include_timestamp": False if args.no_timestamp else None,
         "debug": True if args.debug else None,

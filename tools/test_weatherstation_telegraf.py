@@ -145,6 +145,15 @@ class RenderTest(unittest.TestCase):
     def test_drop_points_without_fields(self):
         self.assertEqual(ws.render_influx([ws.Point("weather")]), [])
 
+    def test_narrow_schema_one_point_per_metric(self):
+        point = ws.Point("weather", {"station": "base"},
+                         {"wind_kmh": 12.345, "rain_count": 123})
+        lines = ws.render_influx(ws.narrow_points([point]))
+        self.assertEqual(lines, [
+            "weather,field=rain_count,station=base value=123i",
+            "weather,field=wind_kmh,station=base value=12.345",
+        ])
+
 
 class ConfigTest(unittest.TestCase):
     def test_defaults(self):
