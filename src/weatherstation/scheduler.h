@@ -29,4 +29,14 @@ uint32_t sched_get_tick_isr(void);
 void sched_manage(void);
 void sched_manage_tasks(const sched_task_t *tasks, uint32_t *next_run, uint8_t count);
 
+// Ultima tarea que empezo a ejecutarse (0xFF = ninguna). No se inicializa:
+// sobrevive al reset por watchdog para poder diagnosticar cuelgues.
+#define SCHED_NO_TASK 0xFF
+extern volatile uint8_t sched_current_task;
+extern volatile uint32_t sched_task_start;
+
+// Pone el contador de ticks a cero. Solo debe llamarse en un arranque que
+// no sea por watchdog (la RAM de .noinit no es fiable tras un power-on).
+void sched_tick_reset(void);
+
 #endif

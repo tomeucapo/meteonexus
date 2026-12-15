@@ -16,14 +16,20 @@
 //   pagina 0 (64 B)  cabecera, 8 copias de 8 B (wear-leveling)
 //   offset 64..      registros en buffer circular
 //
-// Registro v2 (24 B):
+// Registro (24 B):
 //   [0..3]  uptime en segundos        (uint32 LE)
 //   [4..5]  velocidad * 10 (km/h)     (uint16 LE)
 //   [6..7]  temperatura * 10 (C)      (int16  LE)
 //   [8..11] contador de lluvia        (uint32 LE)
 //   [12..13] humedad * 10 (%RH)       (uint16 LE)
 //   [14..15] presion * 10 (hPa)       (uint16 LE)
-//   [16..23] reservado
+//   [16]    ID de nodo (0 = central)  (uint8)
+//   [17]    flags de validez          (uint8)
+//   [18..19] bateria del nodo (mV)    (uint16 LE)
+//   [20..23] reservado
+// Los registros antiguos dejaban [16..23] a cero; flags=0 se
+// interpreta como nodo central con todas las magnitudes validas
+// (sin bateria, que solo miden los nodos remotos).
 // ======================================================
 
 #define EEPROM_BASE_ADDR 0x54  // A2=1, A1=0, A0=0 (1010 A2 A1 A0)
@@ -33,7 +39,6 @@
 #define EEPROM_HDR_SLOTS 8
 #define EEPROM_HDR_MAGIC 0x5A16
 
-#define EEPROM_REC_SIZE  24
 #define EEPROM_REC_MAX   ((EEPROM_SIZE - EEPROM_HDR_PAGE) / EEPROM_REC_SIZE)
 
 // Diagnostico por UART durante la inicializacion. Ponlo a 1 si lo necesitas.

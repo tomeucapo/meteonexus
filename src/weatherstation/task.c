@@ -141,7 +141,24 @@ static void task_sensors(void)
     }
 }
 
-// Escribe una lectura periodica en EEPROM y la agrega al predictor.
+// Ultimo `seq` guardado de cada nodo remoto: evita repetir en la EEPROM la
+// misma trama cuando el log corre mas a menudo que el envio del nodo.
+static uint16_t remote_last_seq[LORA_NODE_COUNT];
+static uint8_t remote_seq_known[LORA_NODE_COUNT];
+
+static uint8_t remote_is_new(uint8_t index, uint16_t seq)
+{
+    if(remote_seq_known[index] && remote_last_seq[index] == seq)
+        return 0;
+
+    remote_last_seq[index] = seq;
+    remote_seq_known[index] = 1;
+    return 1;
+}
+
+// Escribe una lectura periodica por nodo en EEPROM y agrega al predictor.
+// El nodo 0 guarda solo sus sensores locales; cada nodo remoto guarda sus
+// propias medidas. Para el predictor se mantienen las prioridades de siempre:
 // - Presion: prioriza el BME280 local (resolucion 0.1 hPa y sin saltos por
 //   desnivel o cortes de enlace respecto al nodo de la finca); fallback al remoto.
 // - Humedad: prioriza el nodo remoto (unico sensor de humedad exterior en la
@@ -151,9 +168,12 @@ static void task_sensors(void)
 static void task_log(void)
 {
     uint32_t rain;
+    uint32_t now;
     float tlog = DS18B20_ERROR_TEMP;
     float hlog = 0.0f;
     float plog = 0.0f;
+    float local_temp;
+    uint8_t local_flags;
     int8_t remote = preferred_ext_node();
     const lora_remote_data_t *node = (remote >= 0) ?
                                      lora_get_node((uint8_t)remote) : 0;
@@ -182,16 +202,56 @@ static void task_log(void)
     else if(node)
         plog = node->press_hpa;
 
+    now = sched_get_tick();
     cli();
     rain = rain_count;
     sei();
 
-    datalogger_write(sched_get_tick() / 1000, velocidad, tlog, hlog, plog,
-                     rain, &record);
+    // Predictor: muestra agregada (exterior + finca + BME interior).
+    datalogger_record_set(&record, DATALOGGER_NODE_LOCAL, DATALOGGER_HAS_ALL,
+                          now / 1000, velocidad, tlog, hlog, plog, rain, 0);
     pred_add_sample(record.temp_x10,
                     record.hum_x10,
                     record.press_x10,
                     (int16_t)record.wind_x10);
+
+    // Nodo central (ID 0): solo los sensores de la propia estacion.
+    local_temp = (current_temp != DS18B20_ERROR_TEMP) ? current_temp :
+                 (local_bme_ok ? bme_temp : 0.0f);
+    local_flags = DATALOGGER_HAS_WIND | DATALOGGER_HAS_RAIN;
+    if(current_temp != DS18B20_ERROR_TEMP || local_bme_ok)
+        local_flags |= DATALOGGER_HAS_TEMP;
+    if(local_bme_ok)
+        local_flags |= DATALOGGER_HAS_HUM | DATALOGGER_HAS_PRESS;
+
+    datalogger_record_set(&record, DATALOGGER_NODE_LOCAL, local_flags,
+                          now / 1000, velocidad, local_temp, bme_hum,
+                          bme_press, rain, 0);
+    datalogger_write(&record);
+
+    // Nodos remotos: cada uno guarda sus propias medidas. Solo se escribe
+    // cuando llega una trama nueva para no gastar EEPROM con datos repetidos.
+    for(uint8_t i = 0; i < LORA_NODE_COUNT; i++)
+    {
+        const lora_remote_data_t *ext = lora_get_node(i);
+
+        if(ext && ext->ok && remote_is_new(i, ext->seq))
+        {
+            uint8_t remote_flags = DATALOGGER_HAS_TEMP | DATALOGGER_HAS_HUM |
+                                   DATALOGGER_HAS_PRESS;
+
+            // Las tramas v2/v1 no traen bateria (battery_mv = 0).
+            if(ext->battery_mv)
+                remote_flags |= DATALOGGER_HAS_BATTERY;
+
+            datalogger_record_set(&record, (uint8_t)(i + 1), remote_flags,
+                                  now / 1000, 0.0f,
+                                  ext->temp_x10 / 10.0f,
+                                  ext->hum_x10 / 10.0f,
+                                  (float)ext->press_hpa, 0, ext->battery_mv);
+            datalogger_write(&record);
+        }
+    }
 }
 
 // Lee el boton con antirrebote y cambia el modo de pantalla al pulsarlo.
@@ -254,6 +314,32 @@ static uint32_t task_next_run[TASK_COUNT];
 void task_init(void)
 {
     sched_init(task_list, task_next_run, TASK_COUNT);
+}
+
+// Nombres en flash y tabla de punteros tambien en flash: asi el informe de
+// reset no gasta RAM (un switch generaria una tabla de saltos en .data).
+static const char task_name_0[] PROGMEM = "anemo";
+static const char task_name_1[] PROGMEM = "rain_rate";
+static const char task_name_2[] PROGMEM = "button";
+static const char task_name_3[] PROGMEM = "mcp_led";
+static const char task_name_4[] PROGMEM = "serial";
+static const char task_name_5[] PROGMEM = "lora";
+static const char task_name_6[] PROGMEM = "display";
+static const char task_name_7[] PROGMEM = "sensors";
+static const char task_name_8[] PROGMEM = "log";
+static const char task_name_none[] PROGMEM = "none";
+
+static const char *const task_names[] PROGMEM = {
+    task_name_0, task_name_1, task_name_2, task_name_3, task_name_4,
+    task_name_5, task_name_6, task_name_7, task_name_8
+};
+
+PGM_P task_name_P(uint8_t idx)
+{
+    if(idx >= TASK_COUNT)
+        return task_name_none;
+
+    return (PGM_P)pgm_read_word(&task_names[idx]);
 }
 
 void sched_manage(void)

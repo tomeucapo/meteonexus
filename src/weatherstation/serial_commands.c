@@ -59,7 +59,7 @@ static void print_help(void)
         "  GET LOCAL FORECAST\r\n"
         "  GET REMOTE <1|2> BME\r\n"
         "  RESET RAIN\r\n"
-        "  DUMP\r\n"
+        "  DUMP [nodo]  (0=central, 1..=remotos)\r\n"
         "  VIEW\r\n"
         "  SET MCP ON <pin> | SET MCP OFF <pin>\r\n"
         "  LORA INIT [DETAIL] | LORA PROBE\r\n"
@@ -90,6 +90,31 @@ static uint8_t parse_mcp_pin(const char *s, uint8_t *pin)
         return 0;
 
     *pin = value;
+    return 1;
+}
+
+// DUMP [nodo]: sin argumento vuelca todos; 0 = central, 1.. = remotos.
+static uint8_t parse_node_id(const char *s, int8_t *node)
+{
+    uint16_t value = 0;
+
+    if(*s < '0' || *s > '9')
+        return 0;
+
+    while(*s >= '0' && *s <= '9')
+    {
+        value = (uint16_t)(value * 10 + (uint16_t)(*s - '0'));
+
+        if(value > 127)
+            return 0;
+
+        s++;
+    }
+
+    if(*s != '\0')
+        return 0;
+
+    *node = (int8_t)value;
     return 1;
 }
 
@@ -284,9 +309,15 @@ static void handle_command(char *command)
         else
             uart_tx_string_P(PSTR("ERR\r\n"));
     }
-    else if(token_is_P(verb, PSTR("DUMP")) && next_token(&cursor) == NULL)
+    else if(token_is_P(verb, PSTR("DUMP")))
     {
-        datalogger_dump();
+        char *arg = next_token(&cursor);
+        int8_t node = -1;
+
+        if(arg && !parse_node_id(arg, &node))
+            uart_tx_string_P(PSTR("ERR\r\n"));
+        else
+            datalogger_dump(node);
     }
     else if(token_is_P(verb, PSTR("VIEW")) && next_token(&cursor) == NULL)
     {
@@ -346,6 +377,21 @@ static void handle_command(char *command)
         else
             uart_tx_string_P(PSTR("ERR\r\n"));
     }
+    else if(token_is_P(verb, PSTR("TEST")))
+    {
+        char *what = next_token(&cursor);
+        if(token_is_P(what, PSTR("WDT")) && next_token(&cursor) == NULL)
+        {
+            // Autoprueba del informe de cuelgues: bloquea esta tarea a
+            // proposito. El LED sigue parpadeando (TIMER0 vive) y a los
+            // ~8 s el watchdog reinicia e imprime LAST_TASK=serial.
+            uart_tx_string_P(PSTR("TEST_WDT: bloqueando hasta el watchdog\r\n"));
+            for(;;)
+                ;
+        }
+        else
+            uart_tx_string_P(PSTR("ERR\r\n"));
+    }
     else
     {
         uart_tx_string_P(PSTR("ERR\r\n"));
@@ -365,7 +411,10 @@ void task_serial(void)
         prompt_pending = 0;
     }
 
-    while(uart_rx_available())
+    // Limita los bytes procesados por llamada: el eco a 9600 baudios puede
+    // ir mas lento que la llegada de datos (ruido continuo en RX o lineas
+    // muy largas) y un bucle sin tope dejaria al resto de tareas sin CPU.
+    for(uint8_t budget = 8; budget > 0 && uart_rx_available(); budget--)
     {
         char c = uart_rx_read();
 

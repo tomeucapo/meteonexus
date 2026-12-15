@@ -215,7 +215,25 @@ void sx127x_set_rx(void)
 
 void sx127x_sleep(void)
 {
+    // Pasar primero por standby y dar tiempo a la maquina de modos: pedir
+    // sleep inmediatamente despues de un TX (recien salido de standby) hace
+    // que algunas unidades RFM95 ignoren la orden y se queden en standby
+    // (~1.6 mA) en vez de dormir (~uA). Se verifica leyendo OP_MODE y, si
+    // sigue sin dormir en modo LoRa, se reintenta en modo FSK (0x00), que
+    // en esas unidades si entra en sleep. Contrato de despertar (driver
+    // comun base/remoto): sx127x_send() y sx127x_set_rx() empiezan por
+    // standby (0x81), que restaura el modo LoRa desde cualquiera de los
+    // dos sleep; sx127x_poll_rx() presupone el radio ya despierto en RX.
+    sx127x_standby();
+    _delay_ms(1);
     sx127x_write_reg(REG_OP_MODE, (uint8_t)(MODE_LORA | MODE_SLEEP));
+    _delay_ms(1);
+
+    if((sx127x_read_reg(REG_OP_MODE) & 0x07) != MODE_SLEEP)
+    {
+        sx127x_write_reg(REG_OP_MODE, (uint8_t)MODE_SLEEP);
+        _delay_ms(1);
+    }
 }
 
 void sx127x_set_rf_enabled(uint8_t enabled)

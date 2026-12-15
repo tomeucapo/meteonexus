@@ -36,19 +36,24 @@ void uart_init(void)
 
 ISR(USART_RX_vect)
 {
-    uint8_t next = (rx_head + 1) & (UART_RX_BUF_SIZE - 1);
+    // Leer UCSR0A antes que UDR0 limpia FE/DOR; con la linea RX flotante
+    // (por ejemplo el FT232 sin alimentar) llega ruido continuo que si no
+    // se filtra llena el buffer y mantiene ocupada a task_serial.
+    uint8_t status = UCSR0A;
+    uint8_t data = UDR0;
+    uint8_t next;
 
-    if(next != rx_tail)
-    {
-        rx_buf[rx_head] = UDR0;
-        rx_head = next;
-    }
-    else
-    {
-        // Buffer lleno: se descarta el byte (la lectura de UDR0
-        // limpia el flag RXC).
-        (void)UDR0;
-    }
+    if(status & ((1 << FE0) | (1 << DOR0)))
+        return;
+
+    next = (rx_head + 1) & (UART_RX_BUF_SIZE - 1);
+
+    // Buffer lleno: se descarta el byte (ya se ha leido UDR0).
+    if(next == rx_tail)
+        return;
+
+    rx_buf[rx_head] = data;
+    rx_head = next;
 }
 
 void uart_tx_char(char c)

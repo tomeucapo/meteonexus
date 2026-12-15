@@ -31,7 +31,7 @@ The original trainer board includes an optocoupled input for pulse sensors, incl
 - Local temperature from a DS18B20 and indoor temperature, humidity and pressure from a BME280.
 - SSD1306 OLED with text, temperature-graph, and weather-icon forecast views.
 - MCP23017 I/O expander, including an external LED and view button.
-- I²C EEPROM logging and weather forecast calculations.
+- I²C EEPROM logging (per node: master ID 0 and each LoRa node) and weather forecast calculations.
 - SX1276/78 LoRa support for up to two remote BME280 nodes.
 - Separate firmware target for the low-power remote node.
 - Optional BME280 and LoRa devices are detected at startup; if the LoRa module is absent, the master reports it over UART and continues with local functions.
@@ -129,7 +129,7 @@ The master UART is 9600 baud, 8N1 on PD0/PD1, exposed through the onboard FT232.
 | `GET LOCAL FORECAST` | Print the current weather forecast | `PRED: ...` |
 | `GET REMOTE 1 BME`, `GET REMOTE 2 BME` | Read the selected remote LoRa node status | `EXT<n>_LINK=OK/NO`, `EXT<n>_AGE=...`, `EXT<n>_TEMP=...`, `EXT<n>_HUM=...`, `EXT<n>_PRESS=...`, `EXT<n>_BATTERY=...`, `EXT<n>_SEQ=...`, `EXT_BAD=...` |
 | `RESET RAIN` | Reset the rain-tip counter | `RAIN RESET OK` |
-| `DUMP` | Dump logged EEPROM records in chronological order | `LOG_COUNT=...`, `LOG <HH:MM:SS> ...`, `LOG_END` |
+| `DUMP [node]` | Dump logged EEPROM records in chronological order; `node` filters by ID (0 = master, 1.. = remote nodes) | `LOG_COUNT=...`, `LOG <node> <HH:MM:SS> <wind> <temp> <rain> <hum> <press> <battery>`, `LOG_END` (battery in V; `-` when the node does not measure it) |
 | `VIEW` | Cycle OLED view (`TEXT` → `BME` → `EXT1` → `GRAPH` → `FORECAST`) | `VIEW=TEXT`, `VIEW=BME`, `VIEW=EXT1`, `VIEW=GRAPH`, or `VIEW=FORECAST` |
 | `SET MCP ON <pin>`, `SET MCP OFF <pin>` | Set an MCP23017 output; use `0`–`6`, `A0`–`A6` or `B0`–`B7` (port A is the default; `A7` is reserved for the button) | `MCP_ON=A0` / `MCP_OFF=B3` |
 | `LORA INIT [DETAIL]` | Re-initialize the local SX127x radio (optionally printing SPI/modem registers) | `LORA_INIT_STATUS=OK/FAIL`, `SX127X_VERSION=0x...` |
