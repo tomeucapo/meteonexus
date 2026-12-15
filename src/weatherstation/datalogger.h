@@ -40,6 +40,13 @@ typedef struct {
 // Inicializa el almacenamiento y recupera el estado del buffer.
 void datalogger_init(void);
 
+// Habilita o deshabilita el registro periodico. La configuracion se guarda
+// en la EEPROM interna del ATmega para conservarla entre reinicios.
+void datalogger_set_enabled(uint8_t enabled);
+
+// Indica si el datalogger esta habilitado.
+uint8_t datalogger_is_enabled(void);
+
 // Rellena `record` convirtiendo y acotando las medidas; no escribe en EEPROM.
 // Los campos cuyo bit de `flags` no este activo se guardan a cero, para que
 // un nodo que no mide esa magnitud no deje valores enganosos.

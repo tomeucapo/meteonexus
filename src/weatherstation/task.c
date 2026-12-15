@@ -215,6 +215,9 @@ static void task_log(void)
                     record.press_x10,
                     (int16_t)record.wind_x10);
 
+    if(!datalogger_is_enabled())
+        return;
+
     // Nodo central (ID 0): solo los sensores de la propia estacion.
     local_temp = (current_temp != DS18B20_ERROR_TEMP) ? current_temp :
                  (local_bme_ok ? bme_temp : 0.0f);
@@ -254,7 +257,8 @@ static void task_log(void)
     }
 }
 
-// Lee el boton con antirrebote y cambia el modo de pantalla al pulsarlo.
+// Lee el boton con antirrebote. Si la pantalla esta apagada la despierta;
+// si ya esta encendida, cambia el modo de pantalla.
 static void task_button(void)
 {
     static uint8_t stable = 1;
@@ -277,8 +281,16 @@ static void task_button(void)
         counter = 0;
         if(stable == 0)
         {
-            display_next_view_mode();
-            display_update_if_idle();
+            if(!display_is_enabled())
+            {
+                display_note_activity();
+            }
+            else
+            {
+                display_note_activity();
+                display_next_view_mode();
+                display_update_if_idle();
+            }
         }
     }
 }
