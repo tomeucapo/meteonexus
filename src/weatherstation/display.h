@@ -12,4 +12,9 @@ uint8_t display_get_view_mode(void);
 uint8_t display_next_view_mode(void);
 void display_add_temp_sample(float temperature);
 
+// Autoapagado anti burn-in y control de encendido.
+void display_set_enabled(uint8_t enabled);
+uint8_t display_is_enabled(void);
+void display_note_activity(void);
+
 #endif

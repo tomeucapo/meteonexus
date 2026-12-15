@@ -240,6 +240,11 @@ int main(void)
     // EEPROM 24AA515 en el mismo bus I2C
     datalogger_init();
 
+    if(datalogger_is_enabled())
+        uart_tx_string_P(PSTR("DATALOGGER=ON\r\n"));
+    else
+        uart_tx_string_P(PSTR("DATALOGGER=OFF\r\n"));
+
     // BME280 interior
     bme_present = bme280_init();
     pred_init();

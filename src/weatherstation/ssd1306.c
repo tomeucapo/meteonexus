@@ -338,3 +338,30 @@ void ssd1306_update(void)
             ssd1306_checksum[page] = sum;
     }
 }
+
+void ssd1306_display_off(void)
+{
+    ssd1306_cmd(0xAE);
+}
+
+void ssd1306_display_on(void)
+{
+    ssd1306_cmd(0xAF);
+}
+
+void ssd1306_set_contrast(uint8_t contrast)
+{
+    if(twi_start())
+        return;
+
+    if(twi_write_byte(SSD1306_I2C_ADDR << 1) ||
+       twi_write_byte(SSD1306_COMMAND) ||
+       twi_write_byte(0x81) ||
+       twi_write_byte(contrast))
+    {
+        twi_stop();
+        return;
+    }
+
+    twi_stop();
+}

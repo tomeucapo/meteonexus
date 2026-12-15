@@ -34,4 +34,9 @@ void ssd1306_draw_bitmap_P(uint8_t page, uint8_t col,
 // Envia a la pantalla solo las paginas cuyo contenido cambio.
 void ssd1306_update(void);
 
+// Control de encendido/contraste (ahorro y proteccion anti burn-in).
+void ssd1306_display_off(void);
+void ssd1306_display_on(void);
+void ssd1306_set_contrast(uint8_t contrast);
+
 #endif

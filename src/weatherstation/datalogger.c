@@ -1,11 +1,20 @@
 #include "datalogger.h"
 #include "eeprom.h"
 #include "uart.h"
+#include <avr/eeprom.h>
 #include <avr/pgmspace.h>
 #include <avr/wdt.h>
 
 // Tamano serializado tomado del backend para que no puedan divergir.
 #define DATALOGGER_RECORD_SIZE EEPROM_REC_SIZE
+
+// Configuracion en EEPROM interna del ATmega (persistente entre reinicios).
+#define DATALOGGER_CFG_MAGIC 0xA5
+
+static uint8_t EEMEM ee_datalogger_enabled = 1;
+static uint8_t EEMEM ee_datalogger_magic = DATALOGGER_CFG_MAGIC;
+
+static uint8_t datalogger_enabled = 1;
 
 static int16_t scale_temp(float temp_c)
 {
@@ -118,9 +127,40 @@ static void deserialize_record(const uint8_t bytes[DATALOGGER_RECORD_SIZE],
         record->flags = DATALOGGER_HAS_ALL;
 }
 
+static void datalogger_load_config(void)
+{
+    uint8_t magic = eeprom_read_byte(&ee_datalogger_magic);
+    uint8_t enabled = eeprom_read_byte(&ee_datalogger_enabled);
+
+    // Primera vez (EEPROM interna borrada = 0xFF) o valor invalido: por
+    // defecto habilitado, para mantener el comportamiento anterior.
+    if(magic != DATALOGGER_CFG_MAGIC || (enabled != 0 && enabled != 1))
+    {
+        datalogger_enabled = 1;
+        eeprom_update_byte(&ee_datalogger_enabled, datalogger_enabled);
+        eeprom_update_byte(&ee_datalogger_magic, DATALOGGER_CFG_MAGIC);
+        return;
+    }
+
+    datalogger_enabled = enabled;
+}
+
 void datalogger_init(void)
 {
     eeprom_init();
+    datalogger_load_config();
+}
+
+void datalogger_set_enabled(uint8_t enabled)
+{
+    datalogger_enabled = enabled ? 1 : 0;
+    eeprom_update_byte(&ee_datalogger_enabled, datalogger_enabled);
+    eeprom_update_byte(&ee_datalogger_magic, DATALOGGER_CFG_MAGIC);
+}
+
+uint8_t datalogger_is_enabled(void)
+{
+    return datalogger_enabled;
 }
 
 void datalogger_write(const datalogger_record_t *record)

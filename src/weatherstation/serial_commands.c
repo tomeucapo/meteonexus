@@ -57,10 +57,12 @@ static void print_help(void)
         "  GET LOCAL DS18B20\r\n"
         "  GET LOCAL BME\r\n"
         "  GET LOCAL FORECAST\r\n"
+        "  GET LOCAL DATALOGGER\r\n"
         "  GET REMOTE <1|2> BME\r\n"
         "  RESET RAIN\r\n"
         "  DUMP [nodo]  (0=central, 1..=remotos)\r\n"
         "  VIEW\r\n"
+        "  SET DATALOGGER ON|OFF\r\n"
         "  SET MCP ON <pin> | SET MCP OFF <pin>\r\n"
         "  LORA INIT [DETAIL] | LORA PROBE\r\n"
         "Pin MCP: A0-A7 o B0-B7; puerto A por defecto.\r\n"));
@@ -275,6 +277,17 @@ static void handle_command(char *command)
                 uart_tx_string_P(pred_forecast_P());
                 uart_tx_string_P(PSTR("\r\n"));
             }
+            else if(token_is_P(param, PSTR("DATALOGGER")))
+            {
+                if(next_token(&cursor) != NULL)
+                {
+                    uart_tx_string_P(PSTR("ERR\r\n"));
+                    return;
+                }
+                uart_tx_string_P(PSTR("DATALOGGER="));
+                uart_tx_string_P(datalogger_is_enabled() ?
+                                 PSTR("ON\r\n") : PSTR("OFF\r\n"));
+            }
             else
                 uart_tx_string_P(PSTR("ERR\r\n"));
         }
@@ -321,7 +334,11 @@ static void handle_command(char *command)
     }
     else if(token_is_P(verb, PSTR("VIEW")) && next_token(&cursor) == NULL)
     {
-        uint8_t view_mode = display_next_view_mode();
+        uint8_t view_mode;
+
+        // Despierta la pantalla si estaba apagada por inactividad.
+        display_note_activity();
+        view_mode = display_next_view_mode();
         display_update_if_idle();
         if(view_mode == 0)
             uart_tx_string_P(PSTR("VIEW=TEXT\r\n"));
@@ -371,6 +388,27 @@ static void handle_command(char *command)
                 handle_mcp_cmd(pin, 1);
             else if(token_is_P(action, PSTR("OFF")))
                 handle_mcp_cmd(pin, 0);
+            else
+                uart_tx_string_P(PSTR("ERR\r\n"));
+        }
+        else if(token_is_P(target, PSTR("DATALOGGER")))
+        {
+            char *action = next_token(&cursor);
+            if(next_token(&cursor) != NULL)
+            {
+                uart_tx_string_P(PSTR("ERR\r\n"));
+                return;
+            }
+            if(token_is_P(action, PSTR("ON")))
+            {
+                datalogger_set_enabled(1);
+                uart_tx_string_P(PSTR("DATALOGGER=ON\r\n"));
+            }
+            else if(token_is_P(action, PSTR("OFF")))
+            {
+                datalogger_set_enabled(0);
+                uart_tx_string_P(PSTR("DATALOGGER=OFF\r\n"));
+            }
             else
                 uart_tx_string_P(PSTR("ERR\r\n"));
         }

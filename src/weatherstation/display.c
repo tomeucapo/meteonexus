@@ -28,9 +28,13 @@ extern float rain_rate_mm_h;
 #define TEMP_HISTORY_LEN 64
 #define TEMP_HIST_EMPTY ((int8_t)-128)
 
+#define DISPLAY_TIMEOUT_MS 120000UL
+
 static uint8_t current_view_mode = 0;
 static int8_t temp_history[TEMP_HISTORY_LEN];
 static uint8_t temp_hist_head = 0;
+static uint8_t display_enabled = 1;
+static uint32_t display_last_activity = 0;
 
 static float display_temp(void)
 {
@@ -451,13 +455,16 @@ void display_init(void)
     uint8_t i;
     current_view_mode = 0;
     temp_hist_head = 0;
+    display_enabled = 1;
     for(i = 0; i < TEMP_HISTORY_LEN; i++)
         temp_history[i] = TEMP_HIST_EMPTY;
     ssd1306_init();
+    display_last_activity = sched_get_tick();
 }
 
 void display_show_welcome(void)
 {
+    display_note_activity();
     ssd1306_clear();
     ssd1306_draw_string_centered_P(3, PSTR("Weather Station 1.0"));
     ssd1306_draw_string_centered_P(4, PSTR("TCC 2026(C)"));
@@ -515,10 +522,54 @@ void display_add_temp_sample(float temperature)
     temp_hist_head = (uint8_t)((temp_hist_head + 1) & (TEMP_HISTORY_LEN - 1));
 }
 
+void display_set_enabled(uint8_t enabled)
+{
+    if(enabled && !display_enabled)
+    {
+        display_enabled = 1;
+        ssd1306_display_on();
+        // Fuerza un repintado completo al volver a encender.
+        ssd1306_clear();
+        ssd1306_update();
+        display_last_activity = sched_get_tick();
+        display_show(display_last_activity);
+        return;
+    }
+
+    if(!enabled && display_enabled)
+    {
+        display_enabled = 0;
+        ssd1306_display_off();
+    }
+}
+
+uint8_t display_is_enabled(void)
+{
+    return display_enabled;
+}
+
+void display_note_activity(void)
+{
+    display_last_activity = sched_get_tick();
+    if(!display_enabled)
+        display_set_enabled(1);
+}
+
 void display_update_if_idle(void)
 {
+    uint32_t now = sched_get_tick();
+
     if(uart_rx_available())
         return;
 
-    display_show(sched_get_tick());
+    if(display_enabled && (now - display_last_activity) >= DISPLAY_TIMEOUT_MS)
+    {
+        display_set_enabled(0);
+        return;
+    }
+
+    if(!display_enabled)
+        return;
+
+    display_show(now);
 }
