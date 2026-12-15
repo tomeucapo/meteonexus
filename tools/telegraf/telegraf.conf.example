@@ -52,6 +52,11 @@
 # Con debug=true veras en el log cada escritura y cualquier rechazo (4xx/5xx).
 
 [[outputs.influxdb]]
+  # http:// SOLO es aceptable en loopback (localhost: el trafico no sale
+  # de esta maquina). Para cualquier destino fuera de ella —LAN, VPN o
+  # Internet— usa https:// con un certificado valido (p. ej. Caddy con
+  # Let's Encrypt delante de InfluxDB en el hosting) y verifica el
+  # certificado (tls_ca / insecure_skip_verify=false), nunca http:// en claro:
   urls = ["http://localhost:8086"]
   database = "weather"
   # username/password solo si el servidor tiene auth-enabled=true

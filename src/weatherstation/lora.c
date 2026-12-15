@@ -5,6 +5,7 @@
 
 #include "sx127x.h"
 #include "lora_proto.h"
+#include "prediction.h"
 #include "scheduler.h"
 #include "uart.h"
 
@@ -161,6 +162,18 @@ void lora_print_ext_status(uint8_t index, uint8_t numbered)
     uart_tx_string_P(PSTR("_PRESS="));
     uart_tx_uint32(node->press_hpa);
     uart_tx_string_P(PSTR(".00 hPa\r\nEXT"));
+    if(numbered)
+        uart_tx_char(suffix);
+    {
+        char buf[10];
+        float dp = pred_dewpoint(node->temp_x10 / 10.0f,
+                                 node->hum_x10 / 10.0f);
+
+        uart_tx_string_P(PSTR("_DEWPOINT="));
+        dtostrf(dp, 6, 2, buf);
+        uart_tx_string(buf);
+        uart_tx_string_P(PSTR(" C\r\nEXT"));
+    }
     if(numbered)
         uart_tx_char(suffix);
     uart_tx_string_P(PSTR("_BATTERY="));

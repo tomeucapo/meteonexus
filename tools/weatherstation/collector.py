@@ -6,7 +6,19 @@ No conoce los comandos GET... ni el formato de las respuestas: de eso
 se encarga StationProtocol.
 """
 
+import math
+
 from .models import Point
+
+
+def _dewpoint_c(temp_c, humidity_pct):
+    """Punto de rocío (Magnus). Fallback cuando el firmware no lo reporta."""
+    if humidity_pct <= 0.0:
+        return None
+    a = 17.27
+    b = 237.7
+    gamma = (a * temp_c) / (b + temp_c) + math.log(humidity_pct / 100.0)
+    return (b * gamma) / (a - gamma)
 
 
 def collect(protocol, cfg):
@@ -52,6 +64,11 @@ def collect(protocol, cfg):
         for node in cfg.remote_nodes:
             remote = protocol.get_remote(node)
             if remote:
+                if ("dewpoint_c" not in remote and "temp_c" in remote
+                        and "humidity_pct" in remote):
+                    dp = _dewpoint_c(remote["temp_c"], remote["humidity_pct"])
+                    if dp is not None:
+                        remote["dewpoint_c"] = dp
                 points.append(Point(prefix + "_remote",
                                     {"station": cfg.station, "node": str(node)},
                                     remote))

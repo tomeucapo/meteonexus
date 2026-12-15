@@ -140,6 +140,7 @@ class StationProtocol:
         for field_name, suffix in (("temp_c", "_TEMP"),
                                    ("humidity_pct", "_HUM"),
                                    ("pressure_hpa", "_PRESS"),
+                                   ("dewpoint_c", "_DEWPOINT"),
                                    ("battery_v", "_BATTERY")):
             m = grab(suffix, _NUM)
             if m:
