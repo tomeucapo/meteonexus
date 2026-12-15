@@ -1,0 +1,58 @@
+# Ejemplo COMPLETO y autocontenido de telegraf.conf para la estacion
+# meteorologica, con logging activado.
+#
+# Uso:
+#   sudo cp telegraf.conf.example /etc/telegraf/telegraf.conf
+#   # ajusta urls/token/org/bucket de [[outputs.influxdb_v2]] (abajo)
+#   sudo systemctl restart telegraf
+#
+# O para probarlo en primer plano, sin servicio:
+#   telegraf --config telegraf.conf.example --debug
+#   telegraf --config telegraf.conf.example --test --debug   # una pasada y sale
+#
+# Si prefieres el esquema fragmentado (telegraf.conf principal +
+# telegraf.d/weatherstation.conf), usa weatherstation.conf de esta misma
+# carpeta y copia SOLO la seccion [agent] de abajo a tu telegraf.conf.
+
+[agent]
+  # --- Logging: que Telegraf escriba en el log lo que hace -------------------
+  # debug = true sube TODOS los plugins a nivel debug (gathers, flushes,
+  # errores de escritura en InfluxDB, arranque/parada de procesos...).
+  # Es verboso: por eso hay rotacion. Baja a false (o borra la linea) cuando
+  # la instalacion este estable y deja solo el log_level del input.
+  debug = true
+  # Fichero de log. Vacio (por defecto) = stderr, que con systemd va al
+  # journal (`journalctl -u telegraf -f`). Con ruta, escribe al fichero.
+  logfile = "/var/log/telegraf/telegraf.log"
+  logfile_rotation_interval = "24h"
+  logfile_rotation_max_size = 52428800  # 50 MB por archivo (0 = sin limite por tamano)
+  logfile_rotation_max_archives = 5
+
+  interval = "60s"
+  flush_interval = "10s"
+  hostname = ""
+
+# --- Input: colector de la estacion (execd, proceso residente) ---------------
+# Mismo contenido que weatherstation.conf (opcion A). log_level="debug" hace
+# verboso SOLO este plugin; el stderr del colector (I!/W!/E!) va a este log.
+
+[[inputs.execd]]
+  command = ["python3", "/opt/weatherstation/meteonexuscl.py",
+             "--config", "/etc/weatherstation/meteonexuscl.ini", "--loop"]
+  signal = "none"
+  restart_delay = "10s"
+  data_format = "influx"
+  log_level = "debug"
+
+# --- Output: InfluxDB 1.x (ver nota de version justo debajo) ------------------
+# OJO: el plugin de salida debe coincidir con la version del servidor:
+#   InfluxDB 1.x (1.6 / 1.13 ...) -> [[outputs.influxdb]]   (abajo, API v1)
+#   InfluxDB 2.x                  -> [[outputs.influxdb_v2]] (token/org/bucket)
+# Usar influxdb_v2 contra un 1.x falla con 404 y no se guarda nada.
+# Con debug=true veras en el log cada escritura y cualquier rechazo (4xx/5xx).
+
+[[outputs.influxdb]]
+  urls = ["http://localhost:8086"]
+  database = "weather"
+  # username/password solo si el servidor tiene auth-enabled=true
+  # timeout = "5s"
